@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>Gestione corsi</h2>
+
+<a class="btn" href="{{ url_for('admin_create_course') }}">Crea nuovo corso</a>
+
+{% for c in courses %}
+<div class="card">
+    <h3>{{ c.title }}</h3>
+    <p>{{ c.description }}</p>
+
+    <a class="btn" href="{{ url_for('admin_lessons_list', course_id=c.id) }}">Lezioni</a>
+    <a class="btn" href="{{ url_for('admin_edit_course', course_id=c.id) }}">Modifica</a>
+
+    <form method="post" action="{{ url_for('admin_delete_course', course_id=c.id) }}" style="margin-top:10px;">
+        <button class="btn btn-secondary">Elimina</button>
+    </form>
+</div>
+{% endfor %}
+
+{% endblock %}

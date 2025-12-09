@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>Dashboard</h2>
+<p><b>Crediti disponibili:</b> {{ current_user.credits }}</p>
+
+<a class="btn" href="{{ url_for('topup') }}">Ricarica crediti</a>
+
+<hr>
+
+<h3>Prossime lezioni</h3>
+{% for l in upcoming %}
+<div class="card">
+    <b>{{ l.course.title }}</b><br>
+    {{ l.starts_at }}<br>
+    Posti rimasti: {{ l.spots_left }}<br>
+    <a class="btn" href="{{ url_for('lesson_view', lesson_id=l.id) }}">Dettagli</a>
+</div>
+{% else %}
+<p>Nessuna lezione disponibile.</p>
+{% endfor %}
+
+<hr>
+
+<h3>Le tue prenotazioni</h3>
+{% for b in my_bookings %}
+<div class="card">
+    <b>{{ b.lesson.course.title }}</b><br>
+    {{ b.lesson.starts_at }}<br>
+    Stato: {{ b.status }}<br>
+    <a class="btn btn-secondary" href="{{ url_for('cancel_booking', booking_id=b.id) }}">Annulla</a>
+</div>
+{% else %}
+<p>Non hai prenotazioni.</p>
+{% endfor %}
+
+<hr>
+
+<h3>Liste d'attesa</h3>
+{% for w in my_waitlist %}
+<div class="card">
+    {{ w.lesson.course.title }} - {{ w.lesson.starts_at }}<br>
+    Inserito il: {{ w.created_at }}
+</div>
+{% else %}
+<p>Nessuna lista d'attesa.</p>
+{% endfor %}
+
+<hr>
+
+<h3>Notifiche</h3>
+{% for n in my_notifications %}
+<div class="card">
+    <small>{{ n.created_at }}</small><br>
+    {{ n.message }}
+</div>
+{% else %}
+<p>Nessuna notifica.</p>
+{% endfor %}
+
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>Gestione Crediti - {{ user.name }}</h2>
+
+<div class="card">
+  <p><strong>Email:</strong> {{ user.email }}</p>
+  <p><strong>Crediti attuali:</strong> {{ user.credits }}</p>
+
+  <form method="POST">
+    <label>Aggiungi o togli crediti:</label><br>
+    <input type="number" name="amount" required style="padding:6px; width:120px; margin-top:6px"><br><br>
+
+    <button class="btn" type="submit">Aggiorna</button>
+  </form>
+</div>
+
+{% endblock %}

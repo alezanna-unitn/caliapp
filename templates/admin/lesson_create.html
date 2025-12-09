@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>Crea lezione</h2>
+
+<form method="post">
+<div class="card">
+
+    <label>Data e ora</label>
+    <input type="datetime-local" name="starts_at" required>
+
+    <label>Durata (minuti)</label>
+    <input type="number" name="duration" value="60" required>
+
+    <label>Capacità</label>
+    <input type="number" name="capacity" value="20" required>
+
+    <button class="btn">Crea</button>
+
+</div>
+</form>
+
+{% endblock %}

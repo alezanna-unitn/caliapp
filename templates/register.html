@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Registrazione</h2>
+
+<form method="post">
+<div class="card">
+
+  <label>Nome</label>
+  <input type="text" name="name" required>
+
+  <label>Email</label>
+  <input type="email" name="email" required>
+
+  <label>Password</label>
+  <input type="password" name="password" required>
+
+  <label>Ruolo</label>
+  <select name="role" required>
+      <option value="corsista">Corsista</option>
+      <option value="coach">Coach</option>
+      <option value="admin">Admin</option>
+  </select>
+
+  <div id="special-fields" style="display:none;">
+      <label>Password segreta ruolo</label>
+      <input type="password" name="admin_psw" placeholder="Se admin">
+      <input type="password" name="coach_psw" placeholder="Se coach">
+  </div>
+
+<script>
+document.querySelector('[name="role"]').addEventListener("change", e=>{
+    document.getElementById("special-fields").style.display =
+         (e.target.value=="coach" || e.target.value=="admin") ? "block" : "none";
+});
+</script>
+
+<button class="btn" type="submit">Registrati</button>
+
+</div>
+</form>
+{% endblock %}

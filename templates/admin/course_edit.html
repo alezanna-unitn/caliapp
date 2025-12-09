@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>Modifica corso</h2>
+
+<form method="post" enctype="multipart/form-data">
+<div class="card">
+    <label>Titolo</label>
+    <input name="title" value="{{ course.title }}" required>
+
+    <label>Descrizione</label>
+    <textarea name="description" required>{{ course.description }}</textarea>
+
+    <label>Coach</label>
+    <input name="coach" value="{{ course.coach_name }}" required>
+
+    <label>Costo crediti</label>
+    <input type="number" step="0.1" name="cost" value="{{ course.cost_credits }}" required>
+
+    <label>Immagine</label>
+    <input type="file" name="image">
+
+    <button class="btn">Salva</button>
+</div>
+</form>
+
+{% endblock %}

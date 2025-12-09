@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>I nostri corsi</h2>
+
+{% for c in courses %}
+<div class="card">
+  {% if c.image_filename %}
+    <img src="{{ url_for('static', filename='../uploads/' ~ c.image_filename) }}">
+  {% endif %}
+  <h3>{{ c.title }}</h3>
+  <p>{{ c.description }}</p>
+  <p><b>Coach:</b> {{ c.coach_name }}</p>
+  <a class="btn" href="{{ url_for('course_view', course_id=c.id) }}">Dettagli</a>
+</div>
+{% else %}
+<p>Nessun corso disponibile.</p>
+{% endfor %}
+{% endblock %}

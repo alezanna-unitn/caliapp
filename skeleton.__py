@@ -1,0 +1,583 @@
+"""
+Semplice scheletro Flask per gestione corsi di Calisthenics con sistema a crediti.
+File unico: calisthenics_app_skeleton.py
+Dipendenze: Flask, Flask-Login, Flask-SQLAlchemy, Flask-Migrate, Werkzeug
+
+Funzionalita` incluse:
+- Modelli: User, Course, Lesson, Booking, Transaction
+- Autenticazione base (registrazione/login/logout)
+- Dashboard utente (visualizza crediti, corsi, lezioni)
+- Creazione corso (admin)
+- Prenotazione lezione con controllo crediti
+- Top-up crediti (simulato)
+
+Istruzioni rapide:
+1) creare virtualenv
+   python -m venv venv
+   source venv/bin/activate  # o venv\Scripts\activate su Windows
+2) pip install Flask Flask-Login Flask-SQLAlchemy Flask-Migrate
+3) export FLASK_APP=calisthenics_app_skeleton.py
+   flask db init && flask db migrate -m "init" && flask db upgrade
+4) flask run
+
+Nota: questo e` uno scheletro di partenza: UI minima (HTML inline), nessuna integrazione pagamenti reale.
+"""
+
+from datetime import datetime, timedelta
+from flask import Flask, render_template_string, request, redirect, url_for, flash, abort
+from flask_sqlalchemy import SQLAlchemy
+from flask_login import LoginManager, UserMixin, login_user, login_required, logout_user, current_user
+from werkzeug.security import generate_password_hash, check_password_hash
+from flask import request
+from datetime import date
+import os
+
+
+app = Flask(__name__)
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret')
+app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', 'sqlite:///calisthenics.db')
+app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+
+db = SQLAlchemy(app)
+login_manager = LoginManager(app)
+login_manager.login_view = 'login'
+
+# -----------------
+# Models
+# -----------------
+class User(db.Model, UserMixin):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    email = db.Column(db.String(150), unique=True, nullable=False)
+    password_hash = db.Column(db.String(256), nullable=False)
+    credits = db.Column(db.Integer, default=0)
+    is_admin = db.Column(db.Boolean, default=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def set_password(self, password):
+        self.password_hash = generate_password_hash(password)
+
+    def check_password(self, password):
+        return check_password_hash(self.password_hash, password)
+
+class Course(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(200), nullable=False)
+    description = db.Column(db.Text)
+    cost_credits = db.Column(db.Integer, default=1)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    lessons = db.relationship('Lesson', backref='course', cascade='all, delete-orphan')
+
+class Lesson(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    course_id = db.Column(db.Integer, db.ForeignKey('course.id'), nullable=False)
+    starts_at = db.Column(db.DateTime, nullable=False)
+    duration_minutes = db.Column(db.Integer, default=60)
+    capacity = db.Column(db.Integer, default=20)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    bookings = db.relationship('Booking', backref='lesson', cascade='all, delete-orphan')
+
+    @property
+    def spots_left(self):
+        return max(0, self.capacity - len([b for b in self.bookings if b.status == 'confirmed']))
+  
+class SpecialClosure(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    date = db.Column(db.Date, unique=True, nullable=False)
+    reason = db.Column(db.String(255), nullable=True)  # opzionale
+
+class Booking(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    lesson_id = db.Column(db.Integer, db.ForeignKey('lesson.id'), nullable=False)
+    status = db.Column(db.String(30), default='confirmed') # 'confirmed', 'cancelled', 'attended'
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    user = db.relationship('User', backref='bookings')
+
+class Transaction(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    amount = db.Column(db.Integer, nullable=False)
+    type = db.Column(db.String(50)) # 'topup', 'booking', 'refund'
+    note = db.Column(db.String(200))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    user = db.relationship('User', backref='transactions')
+
+
+
+# -----------------
+# Login loader
+# -----------------
+@login_manager.user_loader
+def load_user(user_id):
+    return User.query.get(int(user_id))
+
+# -----------------
+# Minimal templates inline
+# -----------------
+base_tpl = """
+<!doctype html>
+<title>Calisthenics Trento App</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/water.css@2/out/water.css">
+<nav>
+  {% if current_user.is_authenticated %}
+    Ciao {{ current_user.name }} | Crediti: {{ current_user.credits }} | <a href="{{ url_for('dashboard') }}">Dashboard</a> | <a href="{{ url_for('logout') }}">Logout</a>
+  {% else %}
+    <a href="{{ url_for('login') }}">Login</a> | <a href="{{ url_for('register') }}">Registrati</a>
+  {% endif %}
+</nav>
+<hr/>
+<div>
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}
+      <ul>
+      {% for m in messages %}
+        <li>{{ m }}</li>
+      {% endfor %}
+      </ul>
+    {% endif %}
+  {% endwith %}
+
+</div>
+"""
+
+# -----------------
+# Routes: Auth
+# -----------------
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    if request.method == 'POST':
+        name = request.form['name']
+        email = request.form['email']
+        password = request.form['password']
+        if User.query.filter_by(email=email).first():
+            flash('Email già registrata')
+            return redirect(url_for('register'))
+        user = User(name=name, email=email)
+        user.set_password(password)
+        db.session.add(user)
+        db.session.commit()
+        flash('Registrazione completata. Effettua il login.')
+        return redirect(url_for('login'))
+
+    return render_template_string(base_tpl + """
+
+    <h2>Registrati</h2>
+    <form method="post">
+      <label>Nome <input name="name" required></label><br>
+      <label>Email <input name="email" type="email" required></label><br>
+      <label>Password <input name="password" type="password" required></label><br>
+      <button>Registrati</button>
+    </form>
+  
+    """)
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        email = request.form['email']
+        password = request.form['password']
+        user = User.query.filter_by(email=email).first()
+        if user and user.check_password(password):
+            login_user(user)
+            flash('Login effettuato')
+            return redirect(url_for('dashboard'))
+        flash('Credenziali errate')
+        return redirect(url_for('login'))
+
+    return render_template_string(base_tpl + """
+ 
+    <h2>Login</h2>
+    <form method="post">
+      <label>Email <input name="email" type="email" required></label><br>
+      <label>Password <input name="password" type="password" required></label><br>
+      <button>Accedi</button>
+    </form>
+
+    """)
+
+@app.route('/logout')
+@login_required
+def logout():
+    logout_user()
+    flash('Logout eseguito')
+    return redirect(url_for('login'))
+
+# -----------------
+# Dashboard & public
+# -----------------
+@app.route('/')
+def index():
+    courses = Course.query.all()
+    return render_template_string(base_tpl + """
+
+    <h1>Calisthenics - Corsi Disponibili</h1>
+    <ul>
+    {% for c in courses %}
+      <li><a href="{{ url_for('course_view', course_id=c.id) }}">{{ c.title }}</a> - costo: {{ c.cost_credits }} crediti</li>
+    {% else %}
+      <li>Nessun corso</li>
+    {% endfor %}
+    </ul>
+ 
+    
+    """, courses=courses)
+
+@app.route('/dashboard')
+@login_required
+def dashboard():
+    upcoming = Lesson.query.filter(Lesson.starts_at >= datetime.utcnow()).order_by(Lesson.starts_at).limit(10).all()
+    my_bookings = Booking.query.filter_by(user_id=current_user.id).join(Lesson).order_by(Lesson.starts_at).all()
+    return render_template_string(base_tpl + """
+
+    <h2>Dashboard</h2>
+    <p>Crediti: <strong>{{ current_user.credits }}</strong></p>
+    <h3>Lezioni prossime</h3>
+    <ul>
+      {% for l in upcoming %}
+        <li>{{ l.course.title }} - {{ l.starts_at }} - posti rimasti: {{ l.spots_left }} - <a href="{{ url_for('lesson_view', lesson_id=l.id) }}">Dettagli</a></li>
+      {% else %}
+        <li>Nessuna lezione in programma</li>
+      {% endfor %}
+    </ul>
+
+    <h3>Le tue prenotazioni</h3>
+    <ul>
+      {% for b in my_bookings %}
+        <li>{{ b.lesson.course.title }} - {{ b.lesson.starts_at }} - {{ b.status }} - <a href="{{ url_for('cancel_booking', booking_id=b.id) }}">Annulla</a></li>
+      {% else %}
+        <li>Non hai prenotazioni</li>
+      {% endfor %}
+    </ul>
+
+    <p><a href="{{ url_for('topup') }}">Ricarica crediti (simulato)</a></p>
+    <p><a href="{{ url_for('calendar_view') }}">Visualizza calendario lezioni</a></p>
+
+    {% if current_user.is_admin %}
+      <p><a href="{{ url_for('admin_create_course') }}">Crea corso (admin)</a></p>
+    {% endif %}
+
+ 
+    """, upcoming=upcoming, my_bookings=my_bookings)
+
+# -----------------
+# Course & Lesson views
+# -----------------
+@app.route('/course/<int:course_id>')
+def course_view(course_id):
+    c = Course.query.get_or_404(course_id)
+    return render_template_string(base_tpl + """
+    
+      <h2>{{ c.title }}</h2>
+      <p>{{ c.description }}</p>
+      <p>Costo: {{ c.cost_credits }} crediti</p>
+      <h3>Lezioni</h3>
+      <ul>
+      {% for l in c.lessons %}
+        <li>{{ l.starts_at }} - posti: {{ l.spots_left }} - <a href="{{ url_for('lesson_view', lesson_id=l.id) }}">Dettagli</a></li>
+      {% else %}
+        <li>Nessuna lezione</li>
+      {% endfor %}
+      </ul>
+    
+    """, c=c)
+
+@app.route('/lesson/<int:lesson_id>')
+def lesson_view(lesson_id):
+    l = Lesson.query.get_or_404(lesson_id)
+    # is user booked?
+    booked = None
+    if current_user.is_authenticated:
+        booked = Booking.query.filter_by(user_id=current_user.id, lesson_id=l.id, status='confirmed').first()
+    return render_template_string(base_tpl + """
+    
+      <h2>Lezione: {{ l.course.title }}</h2>
+      <p>Data: {{ l.starts_at }}</p>
+      <p>Durata: {{ l.duration_minutes }} min</p>
+      <p>Posti rimasti: {{ l.spots_left }}</p>
+      {% if current_user.is_authenticated %}
+        {% if booked %}
+          <p>Sei prenotato. <a href="{{ url_for('cancel_booking', booking_id=booked.id) }}">Annulla</a></p>
+        {% else %}
+          <form method="post" action="{{ url_for('book_lesson', lesson_id=l.id) }}">
+            <button>Prenota per {{ l.course.cost_credits }} crediti</button>
+          </form>
+        {% endif %}
+      {% else %}
+        <p><a href="{{ url_for('login') }}">Accedi</a> per prenotare</p>
+      {% endif %}
+    
+    """, l=l, booked=booked)
+
+@app.route('/book/<int:lesson_id>', methods=['POST'])
+@login_required
+
+
+def book_lesson(lesson_id):
+    lesson = Lesson.query.get_or_404(lesson_id)
+    course = lesson.course
+
+    existing_booking = Booking.query.filter(
+        Booking.user_id == current_user.id,
+        Booking.lesson_id == lesson.id,
+        Booking.status == 'confirmed'
+    ).first()
+
+    if existing_booking:
+        flash('Hai già prenotato questa lezione')
+        return redirect(url_for('lesson_view', lesson_id=lesson_id))
+
+    if lesson.spots_left <= 0:
+        flash('Lezione piena')
+        return redirect(url_for('lesson_view', lesson_id=lesson_id))
+
+    if current_user.credits < course.cost_credits:
+        flash('Crediti insufficienti')
+        return redirect(url_for('lesson_view', lesson_id=lesson_id))
+
+    # ⛔ Blocco prenotazioni oggi / domani
+    oggi = datetime.now().date()
+    domani = oggi + timedelta(days=1)
+    lezione_data = lesson.starts_at.date()
+
+    if lezione_data <= domani:
+        flash('Non è possibile prenotare il giorno stesso o quello precedente')
+        return redirect(url_for('lesson_view', lesson_id=lesson_id))
+
+    # Deduzione crediti + prenotazione
+    current_user.credits -= course.cost_credits
+    booking = Booking(user_id=current_user.id, lesson_id=lesson.id)
+    tx = Transaction(
+        user_id=current_user.id,
+        amount=-course.cost_credits,
+        type='booking',
+        note=f'Prenotazione lezione {lesson.id}'
+    )
+    db.session.add(booking)
+    db.session.add(tx)
+    db.session.commit()
+
+    flash('Prenotazione confermata')
+    return redirect(url_for('dashboard'))
+
+
+@app.route('/cancel/<int:booking_id>')
+@login_required
+def cancel_booking(booking_id):
+    b = Booking.query.get_or_404(booking_id)
+
+    # Sicurezza
+    if b.user_id != current_user.id and not current_user.is_admin:
+        abort(403)
+
+    lesson = b.lesson
+
+    # Calcolo rimborso
+    refund = 0
+    if lesson.starts_at - datetime.utcnow() > timedelta(hours=24):
+        refund = lesson.course.cost_credits
+
+    # Segna come cancellata
+    b.status = 'cancelled'
+    db.session.flush()  # <-- garantisce che lo status sia aggiornato prima di altre query
+
+    # Rimborso (se previsto)
+    if refund > 0:
+        current_user.credits += refund
+        tx = Transaction(
+            user_id=current_user.id,
+            amount=refund,
+            type='refund',
+            note=f'Refund booking {b.id}'
+        )
+        db.session.add(tx)
+
+    db.session.commit()
+    flash('Prenotazione cancellata')
+    return redirect(url_for('dashboard'))
+
+
+# -----------------
+# Admin: create course & lessons
+# -----------------
+@app.route('/admin/course/create', methods=['GET', 'POST'])
+@login_required
+def admin_create_course():
+    if not current_user.is_admin:
+        abort(403)
+    if request.method == 'POST':
+        title = request.form['title']
+        desc = request.form.get('description', '')
+        cost = int(request.form.get('cost', 1))
+        course = Course(title=title, description=desc, cost_credits=cost)
+        db.session.add(course)
+        db.session.commit()
+        flash('Corso creato')
+        return redirect(url_for('index'))
+    return render_template_string(base_tpl + """
+    {% block content %}
+      <h2>Crea Corso</h2>
+      <form method="post">
+        <label>Titolo <input name="title" required></label><br>
+        <label>Descrizione <textarea name="description"></textarea></label><br>
+        <label>Costo crediti <input name="cost" type="number" value="1"></label><br>
+        <button>Crea</button>
+      </form>
+    {% endblock %}
+    """)
+
+@app.route('/admin/lesson/create/<int:course_id>', methods=['GET', 'POST'])
+@login_required
+def admin_create_lesson(course_id):
+    if not current_user.is_admin:
+        abort(403)
+    course = Course.query.get_or_404(course_id)
+    if request.method == 'POST':
+        starts_at = datetime.fromisoformat(request.form['starts_at'])
+        duration = int(request.form.get('duration', 60))
+        capacity = int(request.form.get('capacity', 20))
+        lesson = Lesson(course_id=course.id, starts_at=starts_at, duration_minutes=duration, capacity=capacity)
+        db.session.add(lesson)
+        db.session.commit()
+        flash('Lezione creata')
+        return redirect(url_for('course_view', course_id=course.id))
+    return render_template_string(base_tpl + """
+    {% block content %}
+      <h2>Nuova lezione per {{ course.title }}</h2>
+      <form method="post">
+        <label>Data/ora (ISO) <input name="starts_at" placeholder="YYYY-MM-DDTHH:MM:SS" required></label><br>
+        <label>Durata minuti <input name="duration" value="60"></label><br>
+        <label>Capacita <input name="capacity" value="20"></label><br>
+        <button>Crea lezione</button>
+      </form>
+    {% endblock %}
+    """, course=course)
+
+# -----------------
+# Top-up crediti (simulato)
+# -----------------
+@app.route('/topup', methods=['GET', 'POST'])
+@login_required
+def topup():
+    if request.method == 'POST':
+        amount = int(request.form['amount'])
+        current_user.credits += amount
+        tx = Transaction(user_id=current_user.id, amount=amount, type='topup', note='Ricarica manuale (simulata)')
+        db.session.add(tx)
+        db.session.commit()
+        flash(f'+{amount} crediti aggiunti')
+        return redirect(url_for('dashboard'))
+    return render_template_string(base_tpl + """
+    {% block content %}
+      <h2>Ricarica Crediti</h2>
+      <form method="post">
+        <label>Importo crediti <input name="amount" type="number" value="5"></label>
+        <button>Ricarica (simulato)</button>
+      </form>
+    {% endblock %}
+    """)
+
+@app.route('/calendar')
+@login_required
+def calendar_view():
+    week_offset = int(request.args.get('week', 0))
+    today = datetime.utcnow().date() + timedelta(weeks=week_offset)
+    start_of_week = today - timedelta(days=today.weekday())
+    end_of_week = start_of_week + timedelta(days=6)
+
+    start_dt = datetime.combine(start_of_week, datetime.min.time())
+    end_dt = datetime.combine(end_of_week, datetime.max.time())
+
+    lessons = Lesson.query.filter(Lesson.starts_at >= start_dt,
+                                  Lesson.starts_at <= end_dt).order_by(Lesson.starts_at).all()
+
+    # Organizzo le lezioni per giorno e ora
+    calendar_grid = {start_of_week + timedelta(days=i): [] for i in range(7)}
+    for l in lessons:
+        calendar_grid[l.starts_at.date()].append(l)
+
+    return render_template_string(base_tpl + """
+    <style>
+      .calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+      .day { border: 1px solid #ccc; padding: 5px; min-height: 150px; }
+      .lesson { margin: 5px 0; padding: 3px; color: white; font-size: 0.9em; border-radius: 3px; }
+      .lesson form { margin: 0; }
+    </style>
+
+    <h2>Calendario lezioni</h2>
+    <p>
+      <a href="{{ url_for('calendar_view', week=week_offset-1) }}">Settimana precedente</a> |
+      <a href="{{ url_for('calendar_view', week=week_offset+1) }}">Settimana successiva</a>
+    </p>
+    <div class="calendar">
+      {% for day, day_lessons in calendar_grid.items() %}
+        <div class="day">
+          <strong>{{ day.strftime('%a %d/%m') }}</strong>
+          {% if day_lessons %}
+            {% for l in day_lessons %}
+              <div class="lesson">
+                {{ l.starts_at.strftime('%H:%M') }} - {{ l.course.title }}<br>
+                Posti: {{ l.spots_left }}<br>
+                {% set booked = None %}
+                {% for b in l.bookings %}
+                  {% if b.user_id == current_user.id and b.status=='confirmed' %}
+                    {% set booked = b %}
+                  {% endif %}
+                {% endfor %}
+                {% if booked %}
+                  <em>Prenotato</em>
+                {% else %}
+                  <form method="post" action="{{ url_for('book_lesson', lesson_id=l.id) }}">
+                    <button>Prenota per {{ l.course.cost_credits }} crediti</button>
+                  </form>
+                {% endif %}
+              </div>
+            {% endfor %}
+          {% else %}
+            <em>Nessuna lezione</em>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+    """, calendar_grid=calendar_grid, week_offset=week_offset)
+
+
+# -----------------
+# Utility: create admin user + sample data
+# -----------------
+@app.cli.command('init-sample')
+def init_sample():
+    """Crea DB, utente admin e qualche corso/lezione per test rapido"""
+    db.create_all()
+    if not User.query.filter_by(email='admin@example.com').first():
+        admin = User(name='Admin', email='admin@example.com', is_admin=True, credits=100)
+        admin.set_password('admin')
+        db.session.add(admin)
+    if not User.query.filter_by(email='pippo@example.com').first():
+        u = User(name='Pippo', email='pippo@example.com', credits=5)
+        u.set_password('pippo')
+        db.session.add(u)
+    # sample course
+    if not Course.query.first():
+        c1 = Course(title='Calisthenics Base', description='Principianti', cost_credits=1)
+        c2 = Course(title='Forza & Mobility', description='Intermedio', cost_credits=2)
+        db.session.add_all([c1, c2])
+        db.session.commit()
+        # lessons
+        l1 = Lesson(course_id=c1.id, starts_at=datetime.utcnow() + timedelta(days=1), duration_minutes=60, capacity=15)
+        l2 = Lesson(course_id=c2.id, starts_at=datetime.utcnow() + timedelta(days=2), duration_minutes=75, capacity=12)
+        db.session.add_all([l1, l2])
+    db.session.commit()
+    print('Sample init completed. Users: admin@example.com / pippo@example.com (passwords: admin / pippo)')
+
+# -----------------
+# Run
+# -----------------
+if __name__ == '__main__':
+    with app.app_context():
+        db.create_all()
+    app.run(host='0.0.0.0', port=5000, debug=True)
+
+

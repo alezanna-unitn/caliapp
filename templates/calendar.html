@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>Calendario lezioni</h2>
+
+{% for l in lessons %}
+<div class="card">
+    <b>{{ l.course.title }}</b><br>
+    {{ l.starts_at }}<br>
+    <a class="btn" href="{{ url_for('lesson_view', lesson_id=l.id) }}">Dettagli</a>
+</div>
+{% else %}
+<p>Nessuna lezione.</p>
+{% endfor %}
+
+{% endblock %}

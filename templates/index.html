@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Benvenuto!</h2>
+<p>Benvenuto nell’app Calisthenics Trento.</p>
+
+{% if not current_user.is_authenticated %}
+<a class="btn" href="{{ url_for('login') }}">Login</a>
+<a class="btn btn-secondary" href="{{ url_for('register') }}">Registrati</a>
+{% else %}
+<a class="btn" href="{{ url_for('home') }}">Vai alla Home</a>
+{% endif %}
+{% endblock %}

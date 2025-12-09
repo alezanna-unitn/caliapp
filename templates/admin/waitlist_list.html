@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>Lista d'attesa</h2>
+
+{% for w in waitlist %}
+<div class="card">
+    {{ w.user.name }} – {{ w.created_at }}
+</div>
+{% else %}
+<p>Nessuno in lista d'attesa.</p>
+{% endfor %}
+
+{% endblock %}

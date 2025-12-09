@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>{{ course.title }}</h2>
+<p>{{ course.description }}</p>
+<p><b>Coach:</b> {{ course.coach_name }}</p>
+<p><b>Costo per lezione:</b> {{ course.cost_credits }} crediti</p>
+
+<h3>Lezioni del corso</h3>
+{% for l in course.lessons %}
+<div class="card">
+    {{ l.starts_at }}<br>
+    Posti rimasti: {{ l.spots_left }}<br>
+    <a class="btn" href="{{ url_for('lesson_view', lesson_id=l.id) }}">Dettagli</a>
+</div>
+{% else %}
+<p>Nessuna lezione programmata.</p>
+{% endfor %}
+
+{% endblock %}

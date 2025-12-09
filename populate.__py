@@ -1,0 +1,339 @@
+from skeleton import app, db, Course, Lesson, SpecialClosure
+from datetime import datetime, date, timedelta
+
+# ---- HELPERS ----
+def to_date(d):
+    """Accetta date o datetime e ritorna una date."""
+    if isinstance(d, datetime):
+        return d.date()
+    if isinstance(d, date):
+        return d
+    raise ValueError("Expected date or datetime")
+
+# ---- RIMUOVI DUPLICATI ----
+def remove_duplicates():
+    # (invariata) ...
+    courses = Course.query.all()
+    seen_titles = set()
+    for course in courses:
+        if course.title in seen_titles:
+            db.session.delete(course)
+            print(f"Rimosso corso duplicato: {course.title}")
+        else:
+            seen_titles.add(course.title)
+
+    lessons = Lesson.query.order_by(Lesson.course_id, Lesson.starts_at).all()
+    seen_lessons = set()
+    for lesson in lessons:
+        key = (lesson.course_id, lesson.starts_at)
+        if key in seen_lessons:
+            db.session.delete(lesson)
+            print(f"Rimossa lezione duplicata: corso_id={lesson.course_id}, starts_at={lesson.starts_at}")
+        else:
+            seen_lessons.add(key)
+
+    db.session.commit()
+
+# Lista dei giorni festivi (YYYY-MM-DD) -> trasformo in date
+holidays = {
+    datetime.strptime(s, "%Y-%m-%d").date()
+    for s in [
+        "2025-01-01",
+        "2025-04-25",
+        "2025-05-01",
+        "2025-12-25",
+        "2025-12-26",
+    ]
+}
+
+# Giorni e orari per ciascun corso
+course_schedules = {
+    "Calisthenics": {
+        "weekdays": [0, 2, 3],  # lunedì, mercoledì, giovedì
+        "times": [("18:00", 90), ("19:45", 90)]
+    },
+    "Caliyoga": {
+        "weekdays": [4],        # venerdì
+        "times": [("17:45", 60)]
+    },
+    "Calibimbi": {
+        "weekdays": [4],        # venerdì
+        "times": [("16:30", 60)]
+    }
+}
+lesson_weekdays = course_schedules["Calisthenics"]["weekdays"]
+lesson_times = course_schedules["Calisthenics"]["times"]
+# ---- CREA I CORSI ----
+def create_courses():
+    courses_data = [
+        ("Calisthenics", 1.5),
+        ("Caliyoga", 1),
+        ("Calibimbi", 1),
+        ("Mobility", 1)
+    ]
+
+    for title, cost in courses_data:
+        course = Course.query.filter_by(title=title).first()
+        if course:
+            if getattr(course, "cost_credits", None) != cost:
+                print(f"Aggiornamento corso '{title}': cost_credits da {course.cost_credits} a {cost}")
+                course.cost_credits = cost
+                db.session.commit()
+            else:
+                print(f"Corso '{title}' già presente con cost_credits={cost}, salto l'inserimento.")
+            continue
+
+        new_course = Course(title=title, cost_credits=cost)
+        db.session.add(new_course)
+        db.session.commit()
+        print(f"Creato corso '{title}' con cost_credits={cost}")
+
+# ---- CREA O SINCRONIZZA GLI SLOT DI CALISTHENICS ----
+def create_calisthenics_slots_for_year(year, capacity=12):
+    """Crea solo gli slot mancanti (non rimuove i preesistenti)."""
+    course = Course.query.filter_by(title="Calisthenics").first()
+    if not course:
+        print("Errore: devi prima creare il corso Calisthenics!")
+        return
+
+    special_closures = {to_date(sc.date) for sc in SpecialClosure.query.all()}
+
+    start_date = date(year, 1, 1)
+    end_date = date(year, 12, 31)
+    current_date = start_date
+    while current_date <= end_date:
+        if (current_date.weekday() in lesson_weekdays
+                and current_date not in holidays
+                and current_date not in special_closures):
+            for time_str, duration in lesson_times:
+                lesson_datetime = datetime.strptime(f"{current_date.isoformat()} {time_str}", "%Y-%m-%d %H:%M")
+                existing_lesson = Lesson.query.filter_by(course_id=course.id, starts_at=lesson_datetime).first()
+                if not existing_lesson:
+                    lesson = Lesson(
+                        course_id=course.id,
+                        starts_at=lesson_datetime,
+                        duration_minutes=duration,
+                        capacity=capacity
+                    )
+                    db.session.add(lesson)
+        current_date += timedelta(days=1)
+
+    db.session.commit()
+    print(f"Lezioni Calisthenics create per l'anno {year} (solo mancanti).")
+
+def sync_calisthenics_slots_for_year(year, capacity=12):
+    """
+    Sincronizza: elimina lezioni che non rispettano le regole correnti
+    e crea quelle mancanti. Utile se hai cambiato weekdays/closures.
+    """
+    course = Course.query.filter_by(title="Calisthenics").first()
+    if not course:
+        print("Errore: devi prima creare il corso Calisthenics!")
+        return
+
+    special_closures = {to_date(sc.date) for sc in SpecialClosure.query.all()}
+
+    # costruisco l'insieme delle date desiderate
+    desired_dates = set()
+    d = date(year, 1, 1)
+    while d <= date(year, 12, 31):
+        if (d.weekday() in lesson_weekdays and d not in holidays and d not in special_closures):
+            desired_dates.add(d)
+        d += timedelta(days=1)
+
+    # carico tutte le lezioni del corso nell'anno
+    year_start_dt = datetime(year, 1, 1)
+    year_end_dt = datetime(year, 12, 31, 23, 59, 59)
+    lessons = Lesson.query.filter(
+        Lesson.course_id == course.id,
+        Lesson.starts_at >= year_start_dt,
+        Lesson.starts_at <= year_end_dt
+    ).all()
+
+    # rimuovo lezioni che non devono esserci più
+    removed = 0
+    existing_keys = {(lesson.starts_at.date(), lesson.starts_at.time()) for lesson in lessons}
+    for lesson in lessons:
+        if lesson.starts_at.date() not in desired_dates:
+            db.session.delete(lesson)
+            removed += 1
+
+    # creo le lezioni mancanti
+    added = 0
+    for d in sorted(desired_dates):
+        for time_str, duration in lesson_times:
+            lesson_datetime = datetime.strptime(f"{d.isoformat()} {time_str}", "%Y-%m-%d %H:%M")
+            exists = Lesson.query.filter_by(course_id=course.id, starts_at=lesson_datetime).first()
+            if not exists:
+                lesson = Lesson(
+                    course_id=course.id,
+                    starts_at=lesson_datetime,
+                    duration_minutes=duration,
+                    capacity=capacity
+                )
+                db.session.add(lesson)
+                added += 1
+
+    db.session.commit()
+    print(f"Sync completata per {year}: rimosse {removed} lezioni, aggiunte {added} lezioni.")
+
+
+def sync_caliyoga_slots_for_year(year, capacity=12):
+    """
+    Crea o elimina lezioni di CaliYoga per tutto l'anno.
+    Ogni venerdì dalle 17:45 alle 18:45.
+    """
+    course = Course.query.filter_by(title="CaliYoga").first()
+    if not course:
+        print("Errore: devi prima creare il corso CaliYoga!")
+        return
+
+    special_closures = {to_date(sc.date) for sc in SpecialClosure.query.all()}
+
+    # Costruzione date desiderate (solo venerdì)
+    desired_dates = set()
+    d = date(year, 1, 1)
+    while d <= date(year, 12, 31):
+        if d.weekday() == 4 and d not in holidays and d not in special_closures:  # 4 = venerdì
+            desired_dates.add(d)
+        d += timedelta(days=1)
+
+    # Carico le lezioni già esistenti
+    year_start_dt = datetime(year, 1, 1)
+    year_end_dt = datetime(year, 12, 31, 23, 59, 59)
+    lessons = Lesson.query.filter(
+        Lesson.course_id == course.id,
+        Lesson.starts_at >= year_start_dt,
+        Lesson.starts_at <= year_end_dt
+    ).all()
+
+    # Rimuovo lezioni non valide
+    removed = 0
+    for lesson in lessons:
+        if lesson.starts_at.date() not in desired_dates:
+            db.session.delete(lesson)
+            removed += 1
+
+    # Creo eventuali slot mancanti
+    added = 0
+    for d in sorted(desired_dates):
+        lesson_datetime = datetime.strptime(f"{d.isoformat()} 17:45", "%Y-%m-%d %H:%M")
+        exists = Lesson.query.filter_by(course_id=course.id, starts_at=lesson_datetime).first()
+        if not exists:
+            lesson = Lesson(
+                course_id=course.id,
+                starts_at=lesson_datetime,
+                duration_minutes=60,
+                capacity=capacity
+            )
+            db.session.add(lesson)
+            added += 1
+
+    db.session.commit()
+    print(f"CaliYoga {year}: rimosse {removed} lezioni, aggiunte {added} lezioni.")
+
+def sync_calibimbi_slots_for_year(year, capacity=12):
+    """
+    Crea o elimina lezioni di CaliBimbi per tutto l'anno.
+    Ogni venerdì dalle 16:30 alle 17:30.
+    """
+    course = Course.query.filter_by(title="CaliBimbi").first()
+    if not course:
+        print("Errore: devi prima creare il corso CaliBimbi!")
+        return
+
+    special_closures = {to_date(sc.date) for sc in SpecialClosure.query.all()}
+
+    # Costruzione date desiderate (solo venerdì)
+    desired_dates = set()
+    d = date(year, 1, 1)
+    while d <= date(year, 12, 31):
+        if d.weekday() == 4 and d not in holidays and d not in special_closures:  # 4 = venerdì
+            desired_dates.add(d)
+        d += timedelta(days=1)
+
+    # Carico le lezioni già esistenti
+    year_start_dt = datetime(year, 1, 1)
+    year_end_dt = datetime(year, 12, 31, 23, 59, 59)
+    lessons = Lesson.query.filter(
+        Lesson.course_id == course.id,
+        Lesson.starts_at >= year_start_dt,
+        Lesson.starts_at <= year_end_dt
+    ).all()
+
+    # Rimuovo lezioni non valide
+    removed = 0
+    for lesson in lessons:
+        if lesson.starts_at.date() not in desired_dates:
+            db.session.delete(lesson)
+            removed += 1
+
+    # Creo eventuali slot mancanti
+    added = 0
+    for d in sorted(desired_dates):
+        lesson_datetime = datetime.strptime(f"{d.isoformat()} 16:30", "%Y-%m-%d %H:%M")
+        exists = Lesson.query.filter_by(course_id=course.id, starts_at=lesson_datetime).first()
+        if not exists:
+            lesson = Lesson(
+                course_id=course.id,
+                starts_at=lesson_datetime,
+                duration_minutes=60,
+                capacity=capacity
+            )
+            db.session.add(lesson)
+            added += 1
+
+    db.session.commit()
+    print(f"CaliBimbi {year}: rimosse {removed} lezioni, aggiunte {added} lezioni.")
+
+def sync_all_courses_for_year(year):
+    """
+    Sincronizza tutti e tre i corsi principali per l'anno indicato:
+    - Calisthenics
+    - CaliYoga
+    - CaliBimbi
+    """
+    print(f"Sincronizzazione completa dei corsi per l'anno {year}...\n")
+
+    # Calisthenics
+    sync_calisthenics_slots_for_year(year)
+
+    # CaliYoga
+    sync_caliyoga_slots_for_year(year)
+
+    # CaliBimbi
+    sync_calibimbi_slots_for_year(year)
+
+    print(f"Tutti i corsi sincronizzati per {year}!")
+
+
+# ---- ESECUZIONE ----
+if __name__ == "__main__":
+    with app.app_context():
+        
+        # ---- RESET / GESTIONE SPECIALCLOSURE ----
+        # Se vuoi ripulire tutto prima:
+        SpecialClosure.query.delete()
+        db.session.commit()
+
+        # Aggiungi chiusura solo se non esiste (uso .date())
+        sc_date = date(2025, 11, 17)
+        if not SpecialClosure.query.filter_by(date=sc_date).first():
+            sc = SpecialClosure(date=sc_date, reason="Evento interno")
+            db.session.add(sc)
+            db.session.commit()
+            print(f"Aggiunta chiusura speciale: {sc_date}")
+
+        # Rimuovi una chiusura (assicurati di usare date)
+        SpecialClosure.query.filter_by(date=date(2025, 12, 25)).delete()
+        db.session.commit()
+        print("Aggiornate chiusure speciali.")
+
+        # Popolamento
+        remove_duplicates()
+        create_courses()
+
+        sync_all_courses_for_year(2025)
+
+
+        print("Popolamento del database completato.")

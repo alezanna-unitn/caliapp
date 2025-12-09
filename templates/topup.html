@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>Ricarica crediti</h2>
+
+<h3>Prezzo credito: {{ price }}€</h3>
+
+<div class="card">
+    <label>1 Lezione di Calisthenics = 1.5 crediti</label><br>
+    <label>1 Lezione di Caliyoga/Calibimbi = 1 credito</label>
+</div>
+
+<form action="/create-checkout-session" method="POST">
+<div class="card">
+    <label>Numero crediti da acquistare</label>
+    <input type="number" name="credits_qty" min="1" required>
+    <button class="btn">Ricarica</button>
+</div>
+</form>
+
+<h3>Pacchetti disponibili</h3>
+{% for p in packages %}
+<div class="card">
+    <b>{{ p.label }}</b><br>
+    Crediti: {{ p.credits }}<br>
+    Prezzo: {{ p.price }}€
+</div>
+
+
+
+
+{% endfor %}
+
+
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Gestione Utenti</h2>
+
+<div class="card">
+  <table style="width:100%; border-collapse: collapse;">
+    <tr style="background:#eee">
+      <th style="padding:8px; text-align:left;">Nome</th>
+      <th style="padding:8px; text-align:left;">Email</th>
+      <th style="padding:8px; text-align:left;">Ruolo</th>
+      <th style="padding:8px; text-align:left;">Crediti</th>
+      <th style="padding:8px; text-align:left;">Azioni</th>
+    </tr>
+
+    {% for u in users %}
+    <tr>
+      <td style="padding:8px;">{{ u.name }}</td>
+      <td style="padding:8px;">{{ u.email }}</td>
+      <td style="padding:8px;">{{ u.role }}</td>
+      <td style="padding:8px;">{{ u.credits }}</td>
+      <td style="padding:8px;">
+        <a class="btn" href="{{ url_for('admin_edit_credits', user_id=u.id) }}">💰 Crediti</a>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+
+{% endblock %}

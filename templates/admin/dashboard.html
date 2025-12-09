@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>Dashboard Amministratore</h2>
+
+<div class="card">
+    <h3>Statistiche</h3>
+    <ul>
+        <li><strong>Utenti registrati:</strong> {{ users_count }}</li>
+        <li><strong>Lezioni create:</strong> {{ lessons_count }}</li>
+        <li><strong>Prenotazioni totali:</strong> {{ bookings_count }}</li>
+        <li><strong>Iscritti in lista d’attesa:</strong> {{ waitlist_count }}</li>
+    </ul>
+</div>
+
+<div class="card">
+    <h3>Ultimi utenti registrati</h3>
+    <ul>
+        {% for u in recent_users %}
+        <li>{{ u.name }} ({{ u.email }})</li>
+        {% endfor %}
+    </ul>
+</div>
+
+<div class="card">
+    <h3>Ultime liste d’attesa</h3>
+    <ul>
+        {% for w in recent_waitlist %}
+        <li>Utente {{ w.user.name }} - Lezione ID {{ w.lesson_id }}</li>
+        {% endfor %}
+    </ul>
+</div>
+
+<a href="{{ url_for('admin_users') }}" class="btn">Gestione Utenti</a>
+<a href="{{ url_for('admin_courses') }}" class="btn">Gestione Corsi</a>
+<a href="{{ url_for('admin_bookings') }}" class="btn">Prenotazioni</a>
+<a href="{{ url_for('admin_waitlist') }}" class="btn">Liste d'attesa</a>
+
+{% endblock %}

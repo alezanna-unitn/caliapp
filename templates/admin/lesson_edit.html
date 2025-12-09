@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>Modifica lezione</h2>
+
+<form method="post">
+<div class="card">
+
+    <label>Data e ora</label>
+    <input type="datetime-local" name="starts_at" value="{{ lesson.starts_at|replace(' ', 'T') }}" required>
+
+    <label>Durata (minuti)</label>
+    <input type="number" name="duration" value="{{ lesson.duration_minutes }}" required>
+
+    <label>Capacità</label>
+    <input type="number" name="capacity" value="{{ lesson.capacity }}" required>
+
+    <label>Posti rimasti (override)</label>
+    <input type="number" name="spots_override" value="{{ lesson.spots_override }}">
+
+    <label>Posti disponibili (capacity)</label>
+    <input type="number" name="capacity" value="{{ lesson.capacity }}" required>
+
+
+    <button class="btn">Aggiorna</button>
+
+</div>
+</form>
+
+{% endblock %}

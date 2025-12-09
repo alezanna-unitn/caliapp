@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>{{ lesson.course.title }} – Lezione</h2>
+
+<p><b>Data:</b> {{ lesson.starts_at }}</p>
+<p><b>Durata:</b> {{ lesson.duration_minutes }} min</p>
+<p><b>Posti rimasti:</b> {{ lesson.spots_left }}</p>
+
+{% if booked %}
+    <p><b>Hai già prenotato questa lezione.</b></p>
+{% else %}
+    {% if lesson.spots_left > 0 %}
+        <form method="post" action="{{ url_for('book_lesson', lesson_id=lesson.id) }}">
+            <button class="btn">Prenota ({{ lesson.course.cost_credits }} crediti)</button>
+        </form>
+    {% else %}
+        <p>Lezione piena.</p>
+        {% if not on_waitlist %}
+        <form method="post" action="{{ url_for('join_waitlist', lesson_id=lesson.id) }}">
+            <button class="btn">Unisciti alla lista d'attesa</button>
+        </form>
+        {% else %}
+        <p>Sei già in lista d'attesa.</p>
+        {% endif %}
+    {% endif %}
+{% endif %}
+
+{% endblock %}
